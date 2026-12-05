@@ -273,7 +273,13 @@ public struct Countdown: Sendable {
         } else if options.reuseNotes {
             console.warn("\(primary): reusing last release's notes (--reuse-notes)")
         } else {
-            let draft = ReleaseNotesDraft.draft(subjects: try ctx.git.subjects(from: tag, to: "HEAD"), ignore: config.releaseNotes.ignore)
+            let draft: String
+            if let tag {
+                draft = ReleaseNotesDraft.draft(subjects: try ctx.git.subjects(from: tag, to: "HEAD"), ignore: config.releaseNotes.ignore)
+            } else {
+                draft = ReleaseNotesDraft.firstRelease(appName: config.app.name)
+                console.info("This is the first release, so the draft is a one-line stub: the App Store doesn't show release notes on a first version. They only go to TestFlight's What to Test.")
+            }
             if ctx.dryRun {
                 console.dry("write this draft to \(notesPath(primary)) and open it in your editor:\n" + draft.split(separator: "\n").map { "        \($0)" }.joined(separator: "\n"))
                 return
