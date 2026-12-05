@@ -14,16 +14,52 @@ public struct SimulatorDevice: Sendable, Equatable { public var udid: String; pu
 
 public enum Simulators {
     /// Finds the simulator matching name + platform + OS from `simctl list devices --json`.
-    public static func find(_ sim: Simulator, in json: Data) throws -> SimulatorDevice? {
+    /// `os` matches the runtime identifier (`SimRuntime.iOS-26-4` for "26.4") or, given
+    /// `simctl list runtimes --json`, the runtime's full version ("26.4.1"), so either
+    /// spelling of a patch release finds the same device.
+    public static func find(_ sim: Simulator, in json: Data, runtimes runtimesJSON: Data? = nil) throws -> SimulatorDevice? {
         let doc = try JSONValue.parse(json)
         guard case .object(let runtimes) = doc["devices"] else { return nil }
-        let wanted = "com.apple.CoreSimulator.SimRuntime.\(sim.platform)-\(sim.os.replacingOccurrences(of: ".", with: "-"))"
-        for (runtime, devices) in runtimes where runtime == wanted {
+        let prefix = "com.apple.CoreSimulator.SimRuntime.\(sim.platform)-"
+        var wanted: Set<String> = [prefix + sim.os.replacingOccurrences(of: ".", with: "-")]
+        if let runtimesJSON, let list = try? JSONValue.parse(runtimesJSON) {
+            for r in list["runtimes"].array where r["version"].string == sim.os {
+                if let id = r["identifier"].string, id.hasPrefix(prefix) { wanted.insert(id) }
+            }
+        }
+        for (runtime, devices) in runtimes.sorted(by: { $0.key < $1.key }) where wanted.contains(runtime) {
             for d in devices.array where d["name"].string == sim.name && d["isAvailable"].bool != false {
                 if let udid = d["udid"].string { return SimulatorDevice(udid: udid, name: sim.name, runtime: runtime) }
             }
         }
         return nil
+    }
+
+    /// `simctl list devices --json` and `simctl list runtimes --json`, read once.
+    public struct Listing: Sendable {
+        public var devices: Data
+        public var runtimes: Data?
+        public init(devices: Data, runtimes: Data? = nil) { self.devices = devices; self.runtimes = runtimes }
+        public init(devices: String, runtimes: String? = nil) { self.init(devices: Data(devices.utf8), runtimes: runtimes.map { Data($0.utf8) }) }
+
+        public static func read(_ shell: Shell) throws -> Listing {
+            let devices = try shell.read(["xcrun", "simctl", "list", "devices", "--json"]).stdout
+            let runtimes = try? shell.read(["xcrun", "simctl", "list", "runtimes", "--json"], allowFailure: true)
+            return Listing(devices: devices, runtimes: runtimes?.status == 0 ? runtimes?.stdout : nil)
+        }
+
+        public func find(_ sim: Simulator) -> SimulatorDevice? {
+            (try? Simulators.find(sim, in: devices, runtimes: runtimes)) ?? nil
+        }
+    }
+
+    /// The `xcodebuild -destination` for `sim`, by the device's UDID so xcodebuild and
+    /// simctl can't disagree about how the runtime version is spelt.
+    public static func destination(for sim: Simulator, shell: Shell) throws -> String {
+        guard let device = try Listing.read(shell).find(sim) else {
+            throw LaunchError.precondition("No \(sim.platform) \(sim.os) simulator named \"\(sim.name)\". Install the runtime or fix `.launchseq.yml`, then run `launchseq doctor`.")
+        }
+        return sim.destination(udid: device.udid)
     }
 }
 
@@ -48,17 +84,17 @@ public struct ScreenshotCapture: Sendable {
             console.step("Building \(b.scheme) (Debug, \(b.simulator.name) \(b.simulator.os))")
             try shell.change([
                 "xcodebuild", "build", "-project", config.app.project, "-scheme", b.scheme, "-configuration", "Debug",
-                "-destination", b.simulator.destination, "-derivedDataPath", derivedData.path,
+                "-destination", try Simulators.destination(for: b.simulator, shell: shell), "-derivedDataPath", derivedData.path,
             ], mode: .log(shell.root.appendingPathComponent("build/launchseq/logs/build-\(b.scheme).log")))
         }
     }
 
     public func capture() throws {
-        let listJSON = try shell.read(["xcrun", "simctl", "list", "devices", "--json"]).stdout
+        let listing = try Simulators.Listing.read(shell)
         let fm = FileManager.default
         let rawRoot = try SafePath.resolve(shots.rawDir, under: shell.root)
         for device in shots.devices {
-            guard let sim = try Simulators.find(device.simulator, in: Data(listJSON.utf8)) else {
+            guard let sim = listing.find(device.simulator) else {
                 throw LaunchError.precondition("No \(device.simulator.platform) \(device.simulator.os) simulator named \"\(device.simulator.name)\". Install the runtime or fix `screenshots.devices`.")
             }
             console.step("\(device.name): \(sim.name) (\(device.simulator.os))")

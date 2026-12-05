@@ -14,6 +14,8 @@ test:
   scheme: PrimeTime
   # Snapshot references are 3x iPhone 17 Pro renders. Xcode Cloud pins iOS 27.2; this Mac
   # has no 27.2 runtime, and the references also pass on 27.0 (see AGENTS.md).
+  # `os` can be the runtime's short version or its full one: for "iOS 26.4 (26.4.1)",
+  # "26.4" and "26.4.1" both work. launchseq passes xcodebuild the device's UDID.
   simulator: { name: iPhone 17 Pro, os: "27.0" }
 
 languages:

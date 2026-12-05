@@ -247,7 +247,7 @@ public struct Countdown: Sendable {
         let log = ctx.root.appendingPathComponent("build/launchseq/logs/test.log")
         try ctx.shell.change([
             "xcodebuild", "test", "-project", config.app.project, "-scheme", config.test.scheme,
-            "-destination", config.test.simulator.destination,
+            "-destination", try Simulators.destination(for: config.test.simulator, shell: ctx.shell),
         ], mode: .log(log))
         if !ctx.dryRun { console.ok("Tests passed (log: build/launchseq/logs/test.log)") }
     }
