@@ -282,14 +282,24 @@ public struct Liftoff: Sendable {
         } else {
             state = try waiter(appearMinutes: 5).wait(short, fetch: fetch)
         }
+        var buildRunning = false
         if state == .none, !options.force, try await startCIBuild(commit: commit) {
             // Xcode Cloud takes a few minutes to pick up a new build and report it to GitHub.
+            buildRunning = true
             state = ctx.dryRun ? try fetch() : try waiter(appearMinutes: 15).wait(short, fetch: fetch)
         }
+        let timeout = config.appStore.buildTimeoutMinutes
         switch state {
         case .passed(let n): console.ok("\(n) check\(n == 1 ? "" : "s") passed")
         case .pending(let names) where options.force: console.warn("Still running: \(names.joined(separator: ", ")). Carrying on (--force).")
-        case .pending(let names): throw LaunchError.precondition("Checks still running after \(config.appStore.buildTimeoutMinutes) minutes: \(names.joined(separator: ", ")). Run liftoff again when they finish, or pass --force.")
+        case .pending(let names) where ctx.dryRun:
+            // A dry run doesn't wait, so running checks aren't a failure: preview the rest.
+            console.info("Still running: \(names.joined(separator: ", ")).")
+            console.dry("wait up to \(timeout) minutes for them to pass before tagging")
+        case .none where ctx.dryRun && buildRunning:
+            console.info("No checks have reported on \(short) yet.")
+            console.dry("wait for the Xcode Cloud build's checks to report, then up to \(timeout) minutes for them to pass before tagging")
+        case .pending(let names): throw LaunchError.precondition("Checks still running after \(timeout) minutes: \(names.joined(separator: ", ")). Run liftoff again when they finish, or pass --force.")
         case .failed(let names) where options.force: console.warn("Failed: \(names.joined(separator: ", ")). Carrying on (--force).")
         case .failed(let names): throw LaunchError.precondition("Checks failed: \(names.joined(separator: ", ")). Fix them, or pass --force.")
         case .none where options.force: console.warn("No checks reported. Carrying on (--force).")
@@ -317,7 +327,7 @@ public struct Liftoff: Sendable {
                 return false
             }
             if let run = try await cloud.buildRun(workflowID: workflow.id, commit: commit) {
-                console.info("Xcode Cloud \(name) build\(run.number.map { " \($0)" } ?? "") of \(short) is \(run.progress.lowercased()). Waiting for its checks.")
+                console.info("Xcode Cloud \(name) build\(run.number.map { " \($0)" } ?? "") of \(short) is \(run.progress.lowercased()).\(ctx.dryRun ? " A real run would wait for its checks." : " Waiting for its checks.")")
                 return true
             }
             console.warn("Xcode Cloud hasn't started a \(name) build of \(short).")
