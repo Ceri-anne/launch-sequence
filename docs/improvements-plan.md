@@ -41,7 +41,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 ## 5. Doctor
 
-**Status:** done, not yet released. The Playwright check only runs when a file the render hook runs mentions `playwright`. Booting is skipped in a dry run and with `doctor --skip-capture`, and the Xcode Cloud check is a warning, since liftoff works without it. Only the Enter prompt named Simulator; it now says Device Hub.
+**Status:** released in 0.3.0. The Playwright check only runs when a file the render hook runs mentions `playwright`. Booting is skipped in a dry run and with `doctor --skip-capture`, and the Xcode Cloud check is a warning, since liftoff works without it. Only the Enter prompt named Simulator; it now says Device Hub.
 
 - Check that Playwright and Chromium are installed (`node -e "require('playwright')"`), and print the install command if they aren't: `npm install --no-save playwright && npx playwright install chromium`.
 - Warn if the App Store Connect key can't read the CI endpoints that PR 4 needs (`ciProducts`, `ciWorkflows`).
@@ -66,7 +66,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 ## 8. Replace only the screenshots that changed
 
-**Status:** done, not yet released. Uploading one at a time and `upload: manual` were released in 0.2.0. Now `syncScreenshots` matches each screenshot by file name and checksum wherever it is in the set, deletes the rest, uploads only the missing ones and then sets the order. Liftoff has `--skip-screenshots`, which warns that every locale keeps what App Store Connect already has. A set that only needed a deletion or a reorder says "removed or reordered, nothing to upload".
+**Status:** released in 0.3.0. Uploading one at a time and `upload: manual` were released in 0.2.0, and in 0.3.0 `syncScreenshots` matches each screenshot by file name and checksum wherever it is in the set, deletes the rest, uploads only the missing ones and then sets the order. Liftoff has `--skip-screenshots`, which warns that every locale keeps what App Store Connect already has. A set that only needed a deletion or a reorder says "removed or reordered, nothing to upload".
 
 **Problem:** `syncScreenshots` is all-or-nothing per set. If anything differs, it deletes the whole set and uploads every screenshot again, so adding one screenshot uploads four, and one failed image re-uploads the rest.
 
@@ -104,7 +104,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 ## 10. Catch blank screenshot captures (countdown)
 
-**Status:** done, not yet released. `BlankCapture.isBlank` samples the capture (nearest-neighbour, so thin text survives), ignores the top 7% and calls it blank when over 99% of pixels are within 10 of the most common colour. A blank capture is retaken up to twice, `settle_seconds` apart; after that the file is removed and countdown stops. The default `settle_seconds` stays at 3, since the retries now cover slow screens.
+**Status:** released in 0.3.0. `BlankCapture.isBlank` samples the capture (nearest-neighbour, so thin text survives), ignores the top 7% and calls it blank when over 99% of pixels are within 10 of the most common colour. A blank capture is retaken up to twice, `settle_seconds` apart; after that the file is removed and countdown stops. The default `settle_seconds` stays at 3, since the retries now cover slow screens.
 
 **Problem:** the first captures of a freshly installed app were the empty app background: the screen had drawn nothing by the default 3-second `settle_seconds`. The warm-up launch didn't help for screens that do more work (a scripted reveal, a summary). Countdown would have framed those blanks, committed them to the release PR, and liftoff would have uploaded them. Bigger or Smaller now sets `warmup_seconds: 5` and `settle_seconds: 5`.
 
@@ -117,7 +117,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 ## 11. Doctor: take one real capture
 
-**Status:** done, not yet released. Doctor boots the first iOS screenshot device, opens Settings, waits 3 seconds and runs item 10's blank check on one capture. It's skipped in a dry run, and `doctor --skip-capture` turns it off.
+**Status:** released in 0.3.0. Doctor boots the first iOS screenshot device, opens Settings, waits 3 seconds and runs item 10's blank check on one capture. It's skipped in a dry run, and `doctor --skip-capture` turns it off.
 
 **Problem:** `simctl io screenshot` run from a sandboxed shell (an agent's sandbox, for one) returns a correctly sized but blank frame for every app, system apps included, with no error. It took a while to tell that apart from item 10.
 
@@ -126,7 +126,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 ## 12. Say when screenshots are skipped (liftoff)
 
-**Status:** done, not yet released.
+**Status:** released in 0.3.0.
 
 **Problem:** for a config with no `screenshots:` section, liftoff skips the screenshot step without a word, so it looked as if it had uploaded them. The person assumed launchseq had handled them.
 
@@ -135,7 +135,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 ## 13. Accurate GitHub release messages (liftoff)
 
-**Status:** done, not yet released. The ✓ fix also covers liftoff's App Store Connect steps (copy, phased release, attaching the build, What to Test, screenshot uploads).
+**Status:** released in 0.3.0. The ✓ fix also covers liftoff's App Store Connect steps (copy, phased release, attaching the build, What to Test, screenshot uploads).
 
 **Problem:** on a rerun, where the release was already published, liftoff printed `[dry run] would: gh release edit 1.1.0 --draft=false --latest` followed by `✓ Published GitHub release 1.1.0`. In a dry run that reads as if publishing happened, and either way nothing needed doing.
 
