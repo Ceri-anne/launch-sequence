@@ -72,9 +72,9 @@ final class FakeXcodeCloud: @unchecked Sendable {
 struct CITests {
     let commit = "3d605c9d7d9087219ac4c342ae4f24d439fedfe8"
 
-    func liftoff(_ gh: ScriptedChecks, cloud: FakeXcodeCloud, answers: [String], lines: Lines, force: Bool = false) throws -> Liftoff {
+    func liftoff(_ gh: ScriptedChecks, cloud: FakeXcodeCloud, answers: [String], lines: Lines, force: Bool = false, dryRun: Bool = false) throws -> Liftoff {
         let console = Console(answers: answers, sink: lines.append)
-        let ctx = Context(config: try Config.parse(try fixture("launchseq.yml")), root: try tempDir(), console: console, runner: gh, dryRun: false)
+        let ctx = Context(config: try Config.parse(try fixture("launchseq.yml")), root: try tempDir(), console: console, runner: gh, dryRun: dryRun)
         var options = Liftoff.Options()
         options.force = force
         return Liftoff(ctx: ctx, options: options, transport: RecordingTransport { try cloud.handle($0) }, sleep: { _ in }, credentials: { testCredentials() })
@@ -166,6 +166,46 @@ struct CITests {
         try await liftoff(gh, cloud: FakeXcodeCloud(), answers: [], lines: lines, force: true).checkCI(repo: "Example/app", commit: commit)
         #expect(gh.calls == 1)
         #expect(lines.text.contains("No checks reported. Carrying on (--force)."))
+    }
+
+    @Test func realRunStillFailsWhenChecksOutlastTheTimeout() async throws {
+        let gh = ScriptedChecks([ScriptedChecks.checkRuns([("Main", "in_progress", nil)])])
+        let lines = Lines()
+        let lift = try liftoff(gh, cloud: FakeXcodeCloud(), answers: [], lines: lines)
+        await #expect(throws: LaunchError.self) { try await lift.checkCI(repo: "Example/app", commit: commit) }
+        #expect(gh.calls > 1)
+    }
+
+    // MARK: Dry run
+
+    @Test func dryRunReportsRunningChecksWithoutFailing() async throws {
+        let gh = ScriptedChecks([ScriptedChecks.checkRuns([("Main", "in_progress", nil), ("Test", "queued", nil)])])
+        let lines = Lines()
+        let lift = try liftoff(gh, cloud: FakeXcodeCloud(), answers: [], lines: lines, dryRun: true)
+        try await lift.checkCI(repo: "Example/app", commit: commit)
+        let minutes = lift.config.appStore.buildTimeoutMinutes
+        #expect(gh.calls == 1)
+        #expect(lines.text.contains("Still running: Main, Test."))
+        #expect(lines.text.contains("[dry run] would: wait up to \(minutes) minutes for them to pass before tagging"))
+        #expect(!lines.text.contains("after \(minutes) minutes"))
+    }
+
+    @Test func dryRunSaysWhatARealRunWouldDoForARunningXcodeCloudBuild() async throws {
+        let gh = ScriptedChecks([.init(status: 0, stdout: #"{"check_runs":[]}"#, stderr: "")])
+        let cloud = FakeXcodeCloud()
+        cloud.runs = [FakeXcodeCloud.run(110, commit: commit, progress: "RUNNING")]
+        let lines = Lines()
+        try await liftoff(gh, cloud: cloud, answers: [], lines: lines, dryRun: true).checkCI(repo: "Example/app", commit: commit)
+        #expect(lines.text.contains("Xcode Cloud Main build 110 of 3d605c9d is running. A real run would wait for its checks."))
+        #expect(!lines.text.contains("Waiting for its checks"))
+        #expect(lines.text.contains("No checks have reported on 3d605c9d yet."))
+        #expect(cloud.started.isEmpty)
+    }
+
+    @Test func dryRunStillFailsOnFailedChecks() async throws {
+        let gh = ScriptedChecks([ScriptedChecks.checkRuns([("Main", "completed", "failure")])])
+        let lift = try liftoff(gh, cloud: FakeXcodeCloud(), answers: [], lines: Lines(), dryRun: true)
+        await #expect(throws: LaunchError.self) { try await lift.checkCI(repo: "Example/app", commit: commit) }
     }
 
     // MARK: Website PR
