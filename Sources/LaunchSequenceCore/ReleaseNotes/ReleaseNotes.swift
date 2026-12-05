@@ -19,6 +19,11 @@ public enum ReleaseNotesDraft {
         return kept.map { "- \($0)" }.joined(separator: "\n")
     }
 
+    /// The draft for an app's first release, when there's no earlier tag to draft from. The App
+    /// Store doesn't show release notes on a first version, so the repo's whole history would only
+    /// be noise (and usually over the 4,000-character limit).
+    public static func firstRelease(appName: String) -> String { "The first release of \(appName)." }
+
     /// Text placed in a locale that still needs translating. Validation refuses to ship it.
     public static func todoStub(locale: String) -> String { "TODO: translate the release notes into \(locale)" }
 }

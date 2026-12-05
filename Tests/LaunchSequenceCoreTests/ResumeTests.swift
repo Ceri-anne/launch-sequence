@@ -44,9 +44,9 @@ struct Repo {
 
     var gitDir: URL { get throws { URL(fileURLWithPath: try git(["rev-parse", "--absolute-git-dir"])) } }
 
-    func countdown(lines: Lines = Lines(), direct: Bool = false) throws -> Countdown {
+    func countdown(lines: Lines = Lines(), direct: Bool = false, dryRun: Bool = false) throws -> Countdown {
         let ctx = Context(config: try Config.parse(try fixture("launchseq.yml")), root: root,
-                          console: Console(answers: [], sink: lines.append), runner: GitEnvRunner(), dryRun: false)
+                          console: Console(answers: [], sink: lines.append), runner: GitEnvRunner(), dryRun: dryRun)
         var options = Countdown.Options()
         options.direct = direct
         return Countdown(ctx: ctx, options: options)
