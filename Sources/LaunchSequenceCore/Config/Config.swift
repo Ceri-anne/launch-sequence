@@ -208,6 +208,8 @@ public struct Simulator: Codable, Sendable, Equatable {
 
     /// `xcodebuild -destination` value.
     public var destination: String { "platform=\(platform) Simulator,name=\(name),OS=\(os)" }
+    /// `xcodebuild -destination` value for one resolved device.
+    public func destination(udid: String) -> String { "platform=\(platform) Simulator,id=\(udid)" }
 }
 
 public struct TestSection: Codable, Sendable, Equatable {

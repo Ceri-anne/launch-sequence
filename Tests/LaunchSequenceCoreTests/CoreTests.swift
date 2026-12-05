@@ -319,6 +319,22 @@ struct SmallTests {
         #expect(try Simulators.find(Simulator(name: "iPhone 17 Pro", os: "28.0"), in: Data(json.utf8)) == nil)
     }
 
+    /// A runtime at a patch build (26.4.1) is keyed `iOS-26-4`; either spelling finds it (issue #27).
+    @Test func findsSimulatorByPatchVersion() throws {
+        let devices = Data(#"{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-4": [{"name": "iPhone 17 Pro", "udid": "U264", "isAvailable": true}]}}"#.utf8)
+        let runtimes = Data(#"{"runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-4", "version": "26.4.1", "buildversion": "23E254a", "isAvailable": true}]}"#.utf8)
+        let listing = Simulators.Listing(devices: devices, runtimes: runtimes)
+        #expect(listing.find(Simulator(name: "iPhone 17 Pro", os: "26.4"))?.udid == "U264")
+        #expect(listing.find(Simulator(name: "iPhone 17 Pro", os: "26.4.1"))?.udid == "U264")
+        #expect(listing.find(Simulator(name: "iPhone 17 Pro", os: "26.4.2")) == nil)
+        // Without the runtimes list, only the identifier spelling matches.
+        #expect(Simulators.Listing(devices: devices).find(Simulator(name: "iPhone 17 Pro", os: "26.4.1")) == nil)
+    }
+
+    @Test func xcodebuildDestinationUsesTheResolvedUDID() {
+        #expect(Simulator(name: "iPhone 17 Pro", os: "26.4.1").destination(udid: "U264") == "platform=iOS Simulator,id=U264")
+    }
+
     @Test func displayQuotesForReadingOnly() {
         #expect(Shell.display(["git", "commit", "-m", "it's done"]) == "git commit -m 'it'\\''s done'")
     }

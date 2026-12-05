@@ -49,20 +49,20 @@ public struct Doctor: Sendable {
         } catch { add(.fail, "Version: \(error)") }
 
         // Simulators
-        if let json = try? ctx.shell.read(["xcrun", "simctl", "list", "devices", "--json"]).stdout {
+        if let listing = try? Simulators.Listing.read(ctx.shell) {
             var sims = [config.test.simulator]
             sims += config.screenshots?.builds.map(\.simulator) ?? []
             sims += config.screenshots?.devices.map(\.simulator) ?? []
             var seen = Set<String>()
             for sim in sims where seen.insert(sim.destination).inserted {
-                if (try? Simulators.find(sim, in: Data(json.utf8))) ?? nil != nil { add(.pass, "Simulator \(sim.name) (\(sim.platform) \(sim.os))") }
+                if listing.find(sim) != nil { add(.pass, "Simulator \(sim.name) (\(sim.platform) \(sim.os))") }
                 else { add(.fail, "No simulator \(sim.name) on \(sim.platform) \(sim.os)") }
             }
             if checkCapture {
-                let boots = bootChecks(listJSON: json)
+                let boots = bootChecks(listing)
                 boots.forEach { add($0.level, $0.message) }
                 // A capture from a simulator that won't boot would only repeat that failure.
-                if !boots.contains(where: { $0.level == .fail }), let check = captureCheck(listJSON: json) { add(check.level, check.message) }
+                if !boots.contains(where: { $0.level == .fail }), let check = captureCheck(listing) { add(check.level, check.message) }
             }
         }
 
@@ -146,11 +146,13 @@ public struct Doctor: Sendable {
 
     /// Boots every screenshot device's simulator, since one that exists can still fail to
     /// boot (a broken runtime, not enough disk). Missing simulators are reported elsewhere.
-    func bootChecks(listJSON: String) -> [Check] {
+    func bootChecks(listJSON: String) -> [Check] { bootChecks(Simulators.Listing(devices: listJSON)) }
+
+    func bootChecks(_ listing: Simulators.Listing) -> [Check] {
         guard let devices = ctx.config.screenshots?.devices else { return [] }
         var seen = Set<String>(), checks: [Check] = []
         for device in devices where seen.insert(device.simulator.destination).inserted {
-            guard let sim = (try? Simulators.find(device.simulator, in: Data(listJSON.utf8))) ?? nil else { continue }
+            guard let sim = listing.find(device.simulator) else { continue }
             if ctx.dryRun { ctx.console.dry("boot \(sim.name) (\(device.simulator.os))"); continue }
             ctx.console.info("Booting \(sim.name) (\(device.simulator.os))…")
             do {
@@ -180,9 +182,11 @@ public struct Doctor: Sendable {
     /// sandboxed shell `simctl io screenshot` returns a blank frame for every app with no
     /// error, which would otherwise look like an app that hadn't drawn yet. Returns nil when
     /// there's nothing to check: no screenshots, no iOS device, a missing simulator or a dry run.
-    func captureCheck(listJSON: String) -> Check? {
+    func captureCheck(listJSON: String) -> Check? { captureCheck(Simulators.Listing(devices: listJSON)) }
+
+    func captureCheck(_ listing: Simulators.Listing) -> Check? {
         guard let device = ctx.config.screenshots?.devices.first(where: { $0.simulator.platform == "iOS" }),
-              let sim = (try? Simulators.find(device.simulator, in: Data(listJSON.utf8))) ?? nil else { return nil }
+              let sim = listing.find(device.simulator) else { return nil }
         if ctx.dryRun {
             ctx.console.dry("boot \(sim.name), open Settings and check a test capture isn't blank")
             return nil
