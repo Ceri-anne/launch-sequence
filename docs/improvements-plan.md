@@ -1,8 +1,8 @@
 # Improvements plan
 
-Fixes and improvements that came out of releasing Prime Time 1.2.0 (items 1–8) and Bigger or Smaller 1.1.0 (items 9–13) with launchseq. Each item names the problem we actually hit, then the change.
+Fixes and improvements that came out of releasing Prime Time 1.2.0 (items 1–8), Bigger or Smaller 1.1.0 (items 9–13) and Sorted (item 14) with launchseq. Each item names the problem we actually hit, then the change.
 
-Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using the existing `FakeASC` and `LineSink` fakes.
+Suggested order for what's left: **9 → 6 → 14 → 7**. Every PR adds tests using the existing `FakeASC` and `LineSink` fakes.
 
 ## 1. Wait longer for screenshot processing, with progress
 
@@ -55,6 +55,7 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 - First find out which App Store Connect API endpoint takes these images, and whether App Store Connect carries them over to a new version.
 - Then add the upload to liftoff, skipping images that haven't changed, using the per-image matching from PR 8.
 - Optionally, have countdown run the project's product-page render script again when its inputs change (headlines, subtitle, the screenshots it uses). Bigger or Smaller's Header and Search Results images went stale this way: they're built from the 6.9" question and reveal captures, which countdown now retakes, but nothing re-renders them.
+- Sorted hits this too: `scripts/render_product_page_assets.js` writes `AppStoreAssets/CreativeAssets/header.png` and `search-results.png` (one set, not per language yet), which are uploaded by hand under Product Page Information. Make the path configurable rather than assuming `CreativeAssets/<lang>/`.
 
 ## 7. Watch status bar
 
@@ -141,3 +142,18 @@ Suggested order for what's left: **9 → 6 → 7**. Every PR adds tests using th
 
 - Before publishing, check the release with `gh release view <tag> --json isDraft`. If it's already published, print `GitHub release <tag> already published` and skip the edit.
 - In a dry run, never print a ✓ line for a step that was only previewed.
+
+## 14. Dark appearance screenshots (countdown)
+
+**Problem:** launchseq can't set the simulator's appearance, so it only captures light screenshots. Sorted frames a dark set for every device as well (`AppStore/<lang>/<device>-dark/`), but its raw captures come from the app's own UI tests and a manual iPhone Duo routine. Countdown never retakes them, so the dark set goes stale whenever the UI changes, and the Duo captures need a folded and an unfolded run by hand.
+
+- Add an optional `appearances` list to `screenshots` (default `[light]`). For each appearance, countdown runs `xcrun simctl ui <udid> appearance <light|dark>` before capturing that device's scenes, alongside the `status_bar` override, and sets it back to light afterwards.
+- Light keeps today's paths. Other appearances write to `raw_dir/<lang>/<device>-<appearance>/<scene>.png`, which is the folder naming Sorted's render script already uses for its framed output, so the render hook can pick them up without a new convention.
+- On a multi-display device with a `before:` step (iPhone Duo), capture every appearance while the device is in one fold state, so the person folds and unfolds once, not once per appearance.
+- Uploads are unchanged: App Store Connect takes one set per slot. Add an optional per-device `upload_appearance` (default `light`) so liftoff knows which set to sync, and have `upload: manual` list both so the person can choose.
+- Doctor: check that `simctl ui appearance` works on each screenshot device.
+- Tests:
+  - The default config captures light only, at today's paths.
+  - With `appearances: [light, dark]`, each scene is captured twice, the appearance is set before each pass and reset after, and dark goes to `<device>-dark/`.
+  - The `before:` prompt is shown once per device, not once per appearance.
+  - `upload_appearance: dark` makes liftoff sync the `-dark` folder.
