@@ -58,6 +58,8 @@ screenshots:
       display_type: APP_WATCH_ULTRA
     # iPhone Duo: simctl can't change the fold state, so launchseq waits while you do it in
     # Device Hub. Both passes fill the one iPhone Duo slot, unfolded (inner) first, matching the live listing.
+    # The slot holds at most 10; with more scenes, `upload_scenes: [01-decide, 03-streak]` on a device
+    # limits what it adds (every scene is still captured and rendered).
     - name: iPhoneDuo-inner
       simulator: { name: iPhone Duo, os: "27.1" }
       app: Debug-iphonesimulator/PrimeTime.app

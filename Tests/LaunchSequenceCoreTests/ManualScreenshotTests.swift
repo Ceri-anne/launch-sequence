@@ -175,6 +175,36 @@ struct ManualScreenshotTests {
                 == ["01-decide.png", "01-decide.png"])
     }
 
+    @Test func uploadScenesLimitWhatADeviceAddsToItsSlot() throws {
+        let r = try run(DraggedSet([[]]), answers: [])
+        let yml = try fixture("launchseq.yml").replacingOccurrences(
+            of: "  devices:\n",
+            with: "    - { name: 02-streak, args: [-screenshotScene, \"gameover:5\"] }\n  devices:\n")
+        let config = try Config.parse(yml)
+        var outer = config.screenshots!.devices[0]; outer.name = "Fold-outer"
+        var inner = outer; inner.name = "Fold-inner"; inner.uploadScenes = ["02-streak"]
+        for device in [outer, inner] {
+            for scene in ["01-decide", "02-streak"] {
+                let path = r.root.appendingPathComponent("\(config.screenshots!.outputDir)/en/\(device.name)/\(scene).png")
+                try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("\(device.name) \(scene)".utf8).write(to: path)
+            }
+        }
+        let group = ScreenshotValidator.Slot(displayType: "APP_IPHONE_61", devices: [outer, inner])
+        let liftoff = Liftoff(ctx: Context(config: config, root: r.root, console: Console(answers: [], sink: { _ in }), runner: r.runner, dryRun: false),
+                              options: Liftoff.Options(), transport: RecordingTransport { _ in (Data(), 404) }, sleep: { _ in }, credentials: { testCredentials() })
+        #expect(try liftoff.slotFiles(language: "en", group: group, renameForUpload: true).map(\.fileName)
+                == ["1-Fold-outer-01-decide.png", "1-Fold-outer-02-streak.png", "2-Fold-inner-02-streak.png"])
+    }
+
+    @Test func uploadScenesMustNameAScene() throws {
+        let yml = try fixture("launchseq.yml")
+        let ok = yml.replacingOccurrences(of: "display_type: APP_IPHONE_61\n", with: "display_type: APP_IPHONE_61\n      upload_scenes: [01-decide]\n")
+        #expect(try Config.parse(ok).screenshots?.devices[0].uploadScenes == ["01-decide"])
+        let typo = yml.replacingOccurrences(of: "display_type: APP_IPHONE_61\n", with: "display_type: APP_IPHONE_61\n      upload_scenes: [01-decid]\n")
+        #expect(throws: LaunchError.self) { try Config.parse(typo) }
+    }
+
     // MARK: Config
 
     @Test func uploadModeDefaultsToTheAPI() throws {
