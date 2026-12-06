@@ -219,11 +219,12 @@ public enum ScreenshotValidator {
         return slots
     }
 
-    /// Rendered files to upload for one language and device, in file-name order.
+    /// Rendered files to upload for one language and device, in file-name order: the device's
+    /// `upload_scenes`, or every scene.
     public static func files(config: Config, root: URL, language: String, device: Device) throws -> [URL] {
         guard let shots = config.screenshots else { return [] }
         let folder = try SafePath.resolve("\(shots.outputDir)/\(language)/\(device.name)", under: root)
-        let wanted = Set(shots.scenes.map { "\($0.name).png" })
+        let wanted = Set((device.uploadScenes ?? shots.scenes.map(\.name)).map { "\($0).png" })
         return FileManager.default.files(in: folder, withExtension: "png").filter { wanted.contains($0.lastPathComponent) }
     }
 }

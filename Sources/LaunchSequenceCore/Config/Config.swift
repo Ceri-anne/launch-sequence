@@ -112,6 +112,10 @@ public struct Config: Codable, Sendable, Equatable {
                     throw LaunchError.config("Device `\(device.name)` lists unknown language `\(code)`")
                 }
                 try SafePath.checkRelative(device.app, field: "screenshots.devices.app")
+                let sceneNames = Set(shots.scenes.map(\.name))
+                for scene in device.uploadScenes ?? [] where !sceneNames.contains(scene) {
+                    throw LaunchError.config("Device `\(device.name)` lists unknown upload scene `\(scene)`")
+                }
             }
         }
         if let site = website {
@@ -292,6 +296,9 @@ public struct Device: Codable, Sendable, Equatable {
     public var before: String?
     /// Subset of language codes for this device; defaults to all.
     public var languages: [String]?
+    /// Scenes this device puts in its App Store slot, by name; defaults to all. Every scene is still captured
+    /// and rendered. Lets two devices that share a slot (a foldable's two displays) stay within its limit.
+    public var uploadScenes: [String]?
     public var settleSeconds: Double
     public var warmupSeconds: Double
     /// Extra `simctl status_bar <udid> override` arguments.
@@ -302,6 +309,7 @@ public struct Device: Codable, Sendable, Equatable {
         case bundleId = "bundle_id"
         case displayType = "display_type"
         case sizes, display, before, languages
+        case uploadScenes = "upload_scenes"
         case settleSeconds = "settle_seconds"
         case warmupSeconds = "warmup_seconds"
         case statusBar = "status_bar"
@@ -318,6 +326,7 @@ public struct Device: Codable, Sendable, Equatable {
         display = try c.decodeIfPresent(String.self, forKey: .display)
         before = try c.decodeIfPresent(String.self, forKey: .before)
         languages = try c.decodeIfPresent([String].self, forKey: .languages)
+        uploadScenes = try c.decodeIfPresent([String].self, forKey: .uploadScenes)
         settleSeconds = try c.decodeIfPresent(Double.self, forKey: .settleSeconds) ?? 3
         warmupSeconds = try c.decodeIfPresent(Double.self, forKey: .warmupSeconds) ?? 0
         statusBar = try c.decodeIfPresent([String].self, forKey: .statusBar) ?? ["--time", "9:41"]
