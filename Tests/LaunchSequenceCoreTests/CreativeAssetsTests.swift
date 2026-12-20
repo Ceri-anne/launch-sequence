@@ -36,12 +36,14 @@ final class FakeAssetLibrary: @unchecked Sendable {
             #expect(body["data"]["attributes"]["category"].string == "CREATIVE_ASSETS")
             #expect(body["data"]["relationships"]["assetLibrary"]["data"]["id"].string == "lib1")
             let id = id("img")
-            images[id] = ["id": .string(id), "attributes": ["referenceName": body["data"]["attributes"]["referenceName"], "state": "AWAITING_UPLOAD"]]
+            images[id] = ["id": .string(id), "attributes": ["referenceName": body["data"]["attributes"]["referenceName"],
+                                                            "fileSize": body["data"]["attributes"]["fileSize"], "state": "AWAITING_UPLOAD"]]
             let size = body["data"]["attributes"]["fileSize"].int!
             return try doc(["data": ["id": .string(id), "attributes": ["uploadOperations": [["method": "PUT", "url": .string("https://store-1.blobstore.apple.com/\(id)"), "offset": 0, "length": .number(Double(size)), "requestHeaders": []]]]]])
         case ("PATCH", let p) where p.hasPrefix("/v1/appAssetLibraryImages/"):
             let id = String(p.dropFirst("/v1/appAssetLibraryImages/".count))
-            images[id] = ["id": .string(id), "attributes": ["referenceName": images[id]!["attributes"]["referenceName"], "state": "COMPLETE"]]
+            images[id] = ["id": .string(id), "attributes": ["referenceName": images[id]!["attributes"]["referenceName"],
+                                                            "fileSize": images[id]!["attributes"]["fileSize"], "state": "COMPLETE"]]
             pollsLeft[id] = processingPolls
             return try doc(["data": images[id]!])
         case ("GET", let p) where p.hasPrefix("/v1/appAssetLibraryImages/"):
@@ -173,6 +175,43 @@ struct CreativeAssetsTests {
         #expect(try await asc.syncCreativeAsset(libraryID: "lib1", localizationID: "loc1", locale: "en-GB", kind: .header, file: header) == .replaced(0))
         #expect(fake.placements[id] == nil)
         #expect(fake.placedImage(.header) == "img1")
+    }
+
+    /// An image placed by hand, without launchseq's reference name.
+    func placeByHand(_ fake: FakeAssetLibrary, size: Int, state: String = "COMPLETE") {
+        fake.images["hand1"] = ["id": "hand1", "attributes": ["referenceName": "Header", "fileSize": .number(Double(size)), "state": .string(state)]]
+        fake.placements["place-hand"] = ["id": "place-hand", "attributes": ["placementType": "PRODUCT_PAGE_HEADER_ASSET"],
+                                         "relationships": ["image": ["data": ["type": "appAssetLibraryImages", "id": "hand1"]]]]
+    }
+
+    @Test func anImagePlacedByHandWithTheSameFileSizeIsLeftAlone() async throws {
+        let fake = FakeAssetLibrary()
+        placeByHand(fake, size: header.data.count)
+        let (asc, transport) = asc(fake)
+        #expect(try await asc.syncCreativeAsset(libraryID: "lib1", localizationID: "loc1", locale: "en-GB", kind: .header, file: header) == .unchanged)
+        #expect(transport.requests.allSatisfy { $0.httpMethod == "GET" })
+        #expect(fake.placedImage(.header) == "hand1")
+    }
+
+    @Test func anImagePlacedByHandIsReplacedWhenItsSizeDiffersOrItFailed() async throws {
+        for (size, state) in [(header.data.count + 1, "COMPLETE"), (header.data.count, "FAILED")] {
+            let fake = FakeAssetLibrary()
+            placeByHand(fake, size: size, state: state)
+            let (asc, _) = asc(fake)
+            #expect(try await asc.syncCreativeAsset(libraryID: "lib1", localizationID: "loc1", locale: "en-GB", kind: .header, file: header) == .replaced(1))
+            #expect(fake.placements["place-hand"] == nil)
+            #expect(fake.placedImage(.header) != "hand1")
+        }
+    }
+
+    @Test func anImageLaunchseqPlacedIsReplacedWhenItChangesEvenAtTheSameSize() async throws {
+        let fake = FakeAssetLibrary()
+        let (asc, _) = asc(fake)
+        _ = try await asc.syncCreativeAsset(libraryID: "lib1", localizationID: "loc1", locale: "en-GB", kind: .header, file: header)
+        let sameSize = AppStoreConnect.LocalScreenshot(fileName: "en-header.png", data: Data("HEADER".utf8))
+        #expect(sameSize.data.count == header.data.count)
+        #expect(try await asc.syncCreativeAsset(libraryID: "lib1", localizationID: "loc1", locale: "en-GB", kind: .header, file: sameSize) == .replaced(1))
+        #expect(fake.placedImage(.header) != "img1")
     }
 
     @Test func dryRunOnlyReads() async throws {

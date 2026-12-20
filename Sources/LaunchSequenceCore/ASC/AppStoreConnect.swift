@@ -365,7 +365,9 @@ public struct AppStoreConnect: Sendable {
     // image is uploaded to the app's library once, then placed on a version localization.
     // The library has no checksum attribute, so launchseq puts the file's MD5 in the
     // image's reference name. A placement already showing that image means nothing to do,
-    // and a library image with that name is placed again rather than re-uploaded.
+    // and a library image with that name is placed again rather than re-uploaded. An image
+    // placed some other way (by hand, say) has no such name, so it counts as unchanged when
+    // its file size matches the local file's, as screenshots without a checksum do.
 
     /// The app's asset library ID.
     public func assetLibraryID(appID: String) async throws -> String {
@@ -395,8 +397,14 @@ public struct AppStoreConnect: Sendable {
                 && !["FAILED", "AWAITING_UPLOAD", "ARCHIVED"].contains($0["attributes"]["state"].string ?? "")
         }?["id"].string
 
-        if let reusable, placements.count == 1, Self.placedImageID(placements[0]) == reusable,
-           placements[0]["attributes"]["state"].string != "FAILED" { return .unchanged }
+        if placements.count == 1, placements[0]["attributes"]["state"].string != "FAILED",
+           let placed = Self.placedImageID(placements[0]) {
+            if placed == reusable { return .unchanged }
+            if reusable == nil, try await placedImageMatchesBySize(placed, file: file) {
+                console.info("\(label): the placed image is the same size as \(file.fileName), so it's left alone")
+                return .unchanged
+            }
+        }
 
         var imageID = reusable
         if imageID == nil {
@@ -439,6 +447,17 @@ public struct AppStoreConnect: Sendable {
             ],
         ])
         return .replaced(reusable == nil ? 1 : 0)
+    }
+
+    /// Whether an image placed without launchseq's reference name is, by file size, the local
+    /// file. A failed, archived or unfinished image never matches, and neither does one
+    /// launchseq uploaded: its reference name carries a checksum, and that already differs.
+    func placedImageMatchesBySize(_ imageID: String, file: LocalScreenshot) async throws -> Bool {
+        let image = try await client.get("/v1/appAssetLibraryImages/\(imageID)", query: [("fields[appAssetLibraryImages]", "fileSize,referenceName,state")])
+        let attrs = image["data"]["attributes"]
+        guard !["FAILED", "AWAITING_UPLOAD", "ARCHIVED"].contains(attrs["state"].string ?? ""),
+              attrs["referenceName"].string?.hasPrefix("launchseq ") != true else { return false }
+        return attrs["fileSize"].int == file.data.count
     }
 
     static func placedImageID(_ placement: JSONValue) -> String? {
