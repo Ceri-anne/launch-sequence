@@ -358,6 +358,125 @@ public struct AppStoreConnect: Sendable {
         }
     }
 
+    // MARK: Product page images
+
+    // Header and Search Results images go through the App Asset Library (API 4.5.1, checked
+    // against Apple's 4.6.1 OpenAPI spec): the
+    // image is uploaded to the app's library once, then placed on a version localization.
+    // The library has no checksum attribute, so launchseq puts the file's MD5 in the
+    // image's reference name. A placement already showing that image means nothing to do,
+    // and a library image with that name is placed again rather than re-uploaded.
+
+    /// The app's asset library ID.
+    public func assetLibraryID(appID: String) async throws -> String {
+        let library = try await client.get("/v1/apps/\(appID)/assetLibrary")
+        guard let id = library["data"]["id"].string else { throw LaunchError.api("App \(appID) has no asset library in App Store Connect") }
+        return id
+    }
+
+    static func referenceName(locale: String, kind: CreativeAssets.Kind, file: LocalScreenshot) -> String {
+        "launchseq \(locale) \(kind == .header ? "header" : "search-results") \(file.md5)"
+    }
+
+    /// Makes `kind`'s placement on one localization show `file`. Returns `.unchanged` when it
+    /// already does, `.replaced(1)` after an upload and `.replaced(0)` when an image already in
+    /// the library was placed again.
+    public func syncCreativeAsset(libraryID: String, localizationID: String, locale: String,
+                                  kind: CreativeAssets.Kind, file: LocalScreenshot) async throws -> ScreenshotResult {
+        let label = "\(locale) \(kind.label)"
+        let reference = Self.referenceName(locale: locale, kind: kind, file: file)
+        let placements = try await client.getAll("/v1/appStoreVersionLocalizations/\(localizationID)/placements",
+                                                 query: [("filter[placementType]", kind.rawValue), ("include", "image")])
+            .filter { $0["attributes"]["placementType"].string == kind.rawValue }
+        let library = try await client.getAll("/v1/appAssetLibraries/\(libraryID)/images", query: [("filter[referenceName]", reference)])
+        let reusable = library.first {
+            $0["attributes"]["referenceName"].string == reference
+                // A failed or archived image, or one whose upload never finished, is uploaded again.
+                && !["FAILED", "AWAITING_UPLOAD", "ARCHIVED"].contains($0["attributes"]["state"].string ?? "")
+        }?["id"].string
+
+        if let reusable, placements.count == 1, Self.placedImageID(placements[0]) == reusable,
+           placements[0]["attributes"]["state"].string != "FAILED" { return .unchanged }
+
+        var imageID = reusable
+        if imageID == nil {
+            console.info("\(label): uploading \(file.fileName)")
+            let reserved = try await client.post("/v1/appAssetLibraryImages", [
+                "data": [
+                    "type": "appAssetLibraryImages",
+                    "attributes": [
+                        "fileName": .string(file.fileName),
+                        "fileSize": .number(Double(file.data.count)),
+                        "category": "CREATIVE_ASSETS",
+                        "referenceName": .string(reference),
+                    ],
+                    "relationships": ["assetLibrary": ["data": ["type": "appAssetLibraries", "id": .string(libraryID)]]],
+                ],
+            ])
+            guard let id = reserved["data"]["id"].string else { throw LaunchError.api("Reserving \(label) returned no ID") }
+            for op in try ASCClient.uploadOperations(reserved["data"]["attributes"]) {
+                try await client.upload(op, file: file.data)
+            }
+            try await client.patch("/v1/appAssetLibraryImages/\(id)", [
+                "data": ["type": "appAssetLibraryImages", "id": .string(id), "attributes": ["uploaded": true]],
+            ])
+            if !client.dryRun { try await waitForLibraryImage(id, label: label) }
+            imageID = id
+        }
+        guard let imageID else { throw LaunchError.api("No image ID for \(label)") }
+
+        // Placements can't be edited, and a localization takes one of each kind: remove the
+        // old one, then place the new image.
+        for old in placements { if let id = old["id"].string { try await client.delete("/v1/appAssetLibraryPlacements/\(id)") } }
+        try await client.post("/v1/appAssetLibraryPlacements", [
+            "data": [
+                "type": "appAssetLibraryPlacements",
+                "attributes": ["placementType": .string(kind.rawValue)],
+                "relationships": [
+                    "image": ["data": ["type": "appAssetLibraryImages", "id": .string(imageID)]],
+                    "appStoreVersionLocalization": ["data": ["type": "appStoreVersionLocalizations", "id": .string(localizationID)]],
+                ],
+            ],
+        ])
+        return .replaced(reusable == nil ? 1 : 0)
+    }
+
+    static func placedImageID(_ placement: JSONValue) -> String? {
+        placement["relationships"]["image"]["data"]["id"].string
+    }
+
+    /// States in which Apple hasn't finished with a library image yet. UPLOAD_COMPLETE means
+    /// uploaded and processing; COMPLETE and the review states that follow mean done.
+    static let libraryImagePending: Set<String> = ["AWAITING_UPLOAD", "UPLOAD_COMPLETE"]
+
+    /// Waits for Apple to process one library image, like `waitForScreenshots`.
+    func waitForLibraryImage(_ id: String, label: String, timeoutMinutes: Int = 30, pollSeconds: Double = 5, progressEvery: Double = 30) async throws {
+        var elapsed: Double = 0
+        var lastReport: Double = 0
+        while true {
+            let image = try await client.get("/v1/appAssetLibraryImages/\(id)")
+            let attrs = image["data"]["attributes"]
+            let state = attrs["state"].string ?? ""
+            if state == "FAILED" {
+                let details = attrs["stateDetails"].array.compactMap { $0["description"].string ?? $0["code"].string }
+                throw LaunchError.api("\(label) failed processing\(details.isEmpty ? "" : ": " + details.joined(separator: "; "))")
+            }
+            if !Self.libraryImagePending.contains(state) {
+                if elapsed > 0 { console.info("\(label): processed (\(Self.duration(elapsed)))") }
+                return
+            }
+            if elapsed >= Double(timeoutMinutes * 60) {
+                throw LaunchError.api("\(label): still processing after \(timeoutMinutes) minutes. Wait for Apple to finish, then run liftoff again: it places the image without uploading it again.")
+            }
+            if elapsed - lastReport >= progressEvery || elapsed == 0 {
+                console.info("… \(label): processing by Apple (\(Self.duration(elapsed)))")
+                lastReport = elapsed
+            }
+            await client.sleep(pollSeconds)
+            elapsed += pollSeconds
+        }
+    }
+
     static func duration(_ seconds: Double) -> String {
         let s = Int(seconds)
         return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"

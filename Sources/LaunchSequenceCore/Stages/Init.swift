@@ -156,6 +156,7 @@ public enum InitDraft {
           metadata_dir: AppStoreAssets/metadata
           release_type: MANUAL           # MANUAL, AFTER_APPROVAL or SCHEDULED
           phased_release: true
+          # creative_assets_dir: AppStoreAssets/CreativeAssets   # <lang>/header.png and search-results.png (iOS 27 product page)
 
         # Optional sections. Uncomment and fill in the ones you use.
 

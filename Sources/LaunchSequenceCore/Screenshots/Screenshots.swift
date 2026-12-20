@@ -8,6 +8,13 @@ public enum PNG {
         func be32(_ offset: Int) -> Int { data.subdata(in: offset..<(offset + 4)).reduce(0) { $0 << 8 | Int($1) } }
         return (be32(16), be32(20))
     }
+
+    /// Whether the IHDR colour type has an alpha channel (grey + alpha, or RGBA).
+    public static func hasAlpha(_ data: Data) -> Bool {
+        guard size(of: data) != nil, data.count > 25 else { return false }
+        let colourType = data[data.startIndex + 25]
+        return colourType == 4 || colourType == 6
+    }
 }
 
 public struct SimulatorDevice: Sendable, Equatable { public var udid: String; public var name: String; public var runtime: String }
