@@ -6,7 +6,7 @@ public struct Liftoff: Sendable {
     public struct Options: Sendable {
         public var force = false
         public var skipWebsite = false
-        /// Leave App Store Connect's screenshots as they are, e.g. on a rerun.
+        /// Leave App Store Connect's screenshots and product page images as they are, e.g. on a rerun.
         public var skipScreenshots = false
         /// Drag the screenshots into App Store Connect yourself, whatever the config says.
         public var manualScreenshots = false
@@ -61,7 +61,9 @@ public struct Liftoff: Sendable {
 
         // Copy and screenshots must be valid before anything is published.
         let metadata = try Metadata.load(root: ctx.root, metadataDir: config.appStore.metadataDir, locales: ctx.ascLocales)
-        let problems = Metadata.validate(metadata) + (config.screenshots == nil ? [] : try ScreenshotValidator.validate(config: config, root: ctx.root))
+        let problems = Metadata.validate(metadata)
+            + (config.screenshots == nil ? [] : try ScreenshotValidator.validate(config: config, root: ctx.root))
+            + (try CreativeAssets.validate(config: config, root: ctx.root))
         guard problems.isEmpty else { throw LaunchError.validation(problems) }
 
         // 2. CI gate
@@ -145,6 +147,8 @@ public struct Liftoff: Sendable {
             }
         }
 
+        let productPageSummary = try await syncProductPageImages(asc: asc, appID: appID, localizationIDs: locIDs)
+
         console.step("Build")
         var buildNumber = "(not yet built)"
         if let build = try await asc.waitForBuild(appID: appID, version: tag, since: tagDate, timeoutMinutes: config.appStore.buildTimeoutMinutes) {
@@ -166,20 +170,22 @@ public struct Liftoff: Sendable {
 
         // 7. Summary. Submission is left to the person.
         console.stage("Ready for review: \(config.app.name) \(tag)")
-        summary(build: buildNumber, locales: metadata.map(\.locale), screenshots: shotSummary, appID: appID).forEach(console.info)
+        summary(build: buildNumber, locales: metadata.map(\.locale), screenshots: shotSummary, productPage: productPageSummary, appID: appID).forEach(console.info)
     }
 
     static let screenshotsSkippedByFlag = "Screenshots: skipped (--skip-screenshots). Every locale keeps whatever screenshots App Store Connect already has."
     static let screenshotsSkipped = "Screenshots: skipped (no screenshots: section in .launchseq.yml; App Store Connect keeps the previous version's)"
 
     /// The "Ready for review" lines. `screenshots` is nil when the config doesn't manage them.
-    func summary(build: String, locales: [String], screenshots: [String]?, appID: String) -> [String] {
+    /// `productPage` is nil when there's no `app_store.creative_assets_dir`.
+    func summary(build: String, locales: [String], screenshots: [String]?, productPage: [String]? = nil, appID: String) -> [String] {
         var lines = ["Build:        \(build)", "Locales:      \(locales.joined(separator: ", "))"]
         switch screenshots {
         case nil: lines.append("Screenshots:  not managed")
         case let slots? where !slots.isEmpty: lines.append("Screenshots:  \(slots.joined(separator: ", "))")
         default: break
         }
+        if let productPage, !productPage.isEmpty { lines.append("Product page: \(productPage.joined(separator: ", "))") }
         lines.append("Release:      \(config.appStore.releaseType.lowercased().replacingOccurrences(of: "_", with: " ")), phased \(config.appStore.phasedRelease ? "on" : "off")")
         lines.append("Check it, then press Submit for Review yourself:")
         lines.append("https://appstoreconnect.apple.com/apps/\(appID)/distribution/ios/version/inflight")
@@ -200,6 +206,38 @@ public struct Liftoff: Sendable {
             console.done("Published GitHub release \(tag)", dryRun: ctx.dryRun)
         }
     }
+
+    /// Uploads and places each locale's Header and Search Results images. Returns the summary
+    /// entries, or nil when the config doesn't manage them.
+    func syncProductPageImages(asc: AppStoreConnect, appID: String, localizationIDs: [String: String]) async throws -> [String]? {
+        guard config.appStore.creativeAssetsDir != nil else { return nil }
+        if options.skipScreenshots {
+            console.warn(Self.productPageSkippedByFlag)
+            return ["skipped (--skip-screenshots)"]
+        }
+        console.step("Product page images")
+        var summary: [String] = []
+        var libraryID: String?
+        for language in config.languages {
+            guard let locale = language.ascLocale else { continue }
+            let files = try CreativeAssets.files(config: config, root: ctx.root, language: language.code)
+            if files.isEmpty { console.info("\(locale): no Header or Search Results image; App Store Connect keeps what it has"); continue }
+            if libraryID == nil { libraryID = try await asc.assetLibraryID(appID: appID) }
+            let locID = localizationIDs[locale] ?? "dryrun-loc-\(locale)"
+            for file in files {
+                let local = AppStoreConnect.LocalScreenshot(fileName: "\(language.code)-\(file.kind.fileName)", data: try Data(contentsOf: file.url))
+                let label = "\(locale) \(file.kind.label)"
+                switch try await asc.syncCreativeAsset(libraryID: libraryID!, localizationID: locID, locale: locale, kind: file.kind, file: local) {
+                case .unchanged: console.ok("\(label): unchanged")
+                case .replaced(let n): console.done("\(label): \(n == 0 ? "placed the image already in the asset library" : "uploaded and placed")", dryRun: ctx.dryRun)
+                }
+            }
+            summary.append("\(locale) \(files.map { $0.kind == .header ? "header" : "search results" }.joined(separator: " + "))")
+        }
+        return summary
+    }
+
+    static let productPageSkippedByFlag = "Product page images: skipped (--skip-screenshots). Every locale keeps whatever Header and Search Results images App Store Connect already has."
 
     /// The framed screenshots for one App Store slot, in upload order. When a slot is filled
     /// from several devices (a foldable's two captures), manual uploads are renamed

@@ -50,6 +50,8 @@ Suggested order for what's left: **9 → 6 → 14 → 7**. Every PR adds tests u
 
 ## 6. Product page Header and Search Results images
 
+**Status:** in progress. Liftoff uploads `<app_store.creative_assets_dir>/<lang>/header.png` and `search-results.png` through the App Asset Library (`appAssetLibraryImages`, then an `appAssetLibraryPlacements` of type `PRODUCT_PAGE_HEADER_ASSET` / `APP_STORE_SEARCH_RESULTS_ASSET` on the version localization). Paths, request bodies, states and enums were checked against Apple's 4.6.1 OpenAPI spec; a real upload hasn't been tried yet. Whether placements carry over to a new version is still unknown; liftoff reads them each time, so either way works. Re-rendering in countdown isn't done.
+
 **Problem:** launchseq doesn't upload `CreativeAssets/<lang>/header.png` or `search-results.png`, so they have to be added by hand on the version page.
 
 - First find out which App Store Connect API endpoint takes these images, and whether App Store Connect carries them over to a new version.
