@@ -177,14 +177,18 @@ public final class ASCClient: @unchecked Sendable {
                 throw Self.networkFailure(method, url: url, error: error, attempts: attempt)
             }
             let status = response.statusCode
-            if (status == 429 || status >= 500) && attempt < 4 {
+            // A 429 means nothing was done, so anything can be sent again. A 5xx may come back
+            // from a request that was applied anyway: repeating a POST then makes a second
+            // resource (an extra screenshot reservation, for one), so a POST isn't repeated.
+            if (status == 429 || (status >= 500 && method != "POST")) && attempt < 4 {
                 let wait = Double(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? pow(2, Double(attempt))
                 console.debug("HTTP \(status), retrying in \(Int(wait))s")
                 await sleep(min(wait, 60))
                 continue
             }
             guard (200..<300).contains(status) else {
-                throw LaunchError.api("\(method) \(url.path) returned \(status): \(Self.errorDetail(data))")
+                let hint = status >= 500 && method == "POST" ? ". It may have gone through, so check before running again" : ""
+                throw LaunchError.api("\(method) \(url.path) returned \(status): \(Self.errorDetail(data))\(hint)")
             }
             if data.isEmpty || status == 204 { return .null }
             return try JSONValue.parse(data)
