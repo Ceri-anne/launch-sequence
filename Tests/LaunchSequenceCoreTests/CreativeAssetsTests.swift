@@ -77,7 +77,14 @@ final class FakeAssetLibrary: @unchecked Sendable {
 /// The first bytes of a PNG: enough for `PNG.size` and `PNG.hasAlpha`.
 func pngHeader(width: Int, height: Int, colourType: UInt8 = 2) -> Data {
     func be32(_ v: Int) -> [UInt8] { [UInt8(v >> 24 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-    return Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + be32(13) + Array("IHDR".utf8) + be32(width) + be32(height) + [8, colourType, 0, 0, 0])
+    // Built in steps: one long `+` chain is too slow for CI's type checker.
+    var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    bytes.append(contentsOf: be32(13))
+    bytes.append(contentsOf: Array("IHDR".utf8))
+    bytes.append(contentsOf: be32(width))
+    bytes.append(contentsOf: be32(height))
+    bytes.append(contentsOf: [8, colourType, 0, 0, 0] as [UInt8])
+    return Data(bytes)
 }
 
 @Suite("Product page images")
