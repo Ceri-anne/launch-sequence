@@ -27,6 +27,9 @@ final class FakeASC: @unchecked Sendable {
     /// How many status checks each screenshot answers "still processing" to after upload.
     var processingPolls = 0
     var pollsLeft: [String: Int] = [:]
+    /// Reserving a file with this name also leaves a second, never-uploaded reservation in
+    /// the set, as a POST that App Store Connect applied but answered with an error would.
+    var strayReservationFor: String?
 
     func handle(_ r: URLRequest) throws -> (Data, Int) {
         lock.lock(); defer { lock.unlock() }
@@ -48,6 +51,13 @@ final class FakeASC: @unchecked Sendable {
             let body = try JSONValue.parse(r.httpBody!)
             screenshots[id] = ["id": .string(id), "attributes": ["fileName": body["data"]["attributes"]["fileName"], "assetDeliveryState": ["state": "UPLOAD_COMPLETE"]]]
             setOrder.append(id)  // a reserved screenshot joins its set straight away
+            if let stray = strayReservationFor, stray == body["data"]["attributes"]["fileName"].string {
+                strayReservationFor = nil
+                nextID += 1
+                let strayID = "shot\(nextID)"
+                screenshots[strayID] = ["id": .string(strayID), "attributes": ["fileName": .string(stray), "assetDeliveryState": ["state": "AWAITING_UPLOAD"]]]
+                setOrder.append(strayID)
+            }
             let size = body["data"]["attributes"]["fileSize"].int!
             return try doc(["data": ["id": .string(id), "attributes": ["uploadOperations": [["method": "PUT", "url": .string("https://store-1.blobstore.apple.com/\(id)"), "offset": 0, "length": .number(Double(size)), "requestHeaders": [["name": "Content-Type", "value": "image/png"]]]]]]])
         case ("PATCH", let p) where p.hasPrefix("/v1/appScreenshots/"):
@@ -69,7 +79,12 @@ final class FakeASC: @unchecked Sendable {
             setOrder.removeAll { $0 == id }
             return (Data(), 204)
         case ("PATCH", "/v1/appScreenshotSets/set1/relationships/appScreenshots"):
-            setOrder = try JSONValue.parse(r.httpBody!)["data"].array.compactMap { $0["id"].string }
+            let ids = try JSONValue.parse(r.httpBody!)["data"].array.compactMap { $0["id"].string }
+            // Like App Store Connect, a reorder must list exactly the set's screenshots.
+            guard ids.count == setOrder.count, Set(ids) == Set(setOrder) else {
+                return (try (["errors": [["title": "Conflict", "detail": "Can't Add/Remove Relationship when reorder Set: appScreenshotSets"]]] as JSONValue).data(), 409)
+            }
+            setOrder = ids
             return (Data(), 204)
         default:
             return (try (["errors": [["title": "Not found", "detail": .string("\(method) \(path)")]]] as JSONValue).data(), 404)
@@ -107,6 +122,19 @@ struct ASCTests {
         let changed = [files[0], AppStoreConnect.LocalScreenshot(fileName: "02.png", data: Data("TWO".utf8))]
         #expect(try await asc.syncScreenshots(localizationID: "loc1", displayType: "APP_IPHONE_61", files: changed) == .replaced(1))  // only the changed one
         #expect(fake.screenshots.count == 2)
+    }
+
+    @Test func reorderDropsStrayReservationsFirst() async throws {
+        let fake = FakeASC()
+        fake.strayReservationFor = "01.png"
+        let client = ASCClient(credentials: testCredentials(), transport: RecordingTransport { try fake.handle($0) }, console: quietConsole, dryRun: false, sleep: { _ in })
+        let asc = AppStoreConnect(client: client, console: quietConsole)
+        let files = [AppStoreConnect.LocalScreenshot(fileName: "01.png", data: Data("one".utf8)),
+                     AppStoreConnect.LocalScreenshot(fileName: "02.png", data: Data("two".utf8))]
+
+        #expect(try await asc.syncScreenshots(localizationID: "loc1", displayType: "APP_IPHONE_61", files: files) == .replaced(2))
+        #expect(fake.setOrder.compactMap { fake.screenshots[$0]?["attributes"]["fileName"].string } == ["01.png", "02.png"])
+        #expect(try await asc.syncScreenshots(localizationID: "loc1", displayType: "APP_IPHONE_61", files: files) == .unchanged)
     }
 
     @Test func slowProcessingReportsProgressAndFinishes() async throws {
@@ -261,6 +289,37 @@ struct ASCTests {
             #expect(transport.requests.count == 1)
             #expect(error.description.contains("may have gone through"))
         }
+    }
+
+    @Test func doesNotRepeatPostsAfterAServerError() async throws {
+        let transport = RecordingTransport { _ in (Data(), 503) }
+        let client = ASCClient(credentials: testCredentials(), transport: transport, console: quietConsole, dryRun: false, sleep: { _ in })
+        do {
+            try await client.post("/v1/appScreenshots", ["data": ["type": "appScreenshots"]])
+            Issue.record("expected a failure")
+        } catch let error as LaunchError {
+            #expect(transport.requests.count == 1)
+            #expect(error.description.contains("may have gone through"))
+        }
+    }
+
+    @Test func retriesPostsThatWereRateLimited() async throws {
+        let counter = Counter()
+        let transport = RecordingTransport { _ in
+            counter.increment() < 1 ? (Data(), 429) : (try (["data": ["id": "x"]] as JSONValue).data(), 201)
+        }
+        let client = ASCClient(credentials: testCredentials(), transport: transport, console: quietConsole, dryRun: false, sleep: { _ in })
+        try await client.post("/v1/appScreenshots", ["data": ["type": "appScreenshots"]])
+        #expect(transport.requests.count == 2)
+    }
+
+    @Test(arguments: ["PATCH", "DELETE"])
+    func retriesServerErrorsOnRepeatableMethods(_ method: String) async throws {
+        let counter = Counter()
+        let transport = RecordingTransport { _ in counter.increment() < 2 ? (Data(), 500) : (Data(), 204) }
+        let client = ASCClient(credentials: testCredentials(), transport: transport, console: quietConsole, dryRun: false, sleep: { _ in })
+        if method == "PATCH" { try await client.patch("/v1/appScreenshots/x", ["data": ["type": "appScreenshots"]]) } else { try await client.delete("/v1/appScreenshots/x") }
+        #expect(transport.requests.count == 3)
     }
 
     @Test func doesNotRetryOtherErrors() async throws {

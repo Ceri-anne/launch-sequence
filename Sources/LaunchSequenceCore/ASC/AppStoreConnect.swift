@@ -289,6 +289,16 @@ public struct AppStoreConnect: Sendable {
             if !client.dryRun { try await waitForScreenshots([shotID], label: "\(label) \(file.fileName)") }
             order[n] = shotID
         }
+        // Apple refuses a reorder that doesn't list the set's exact membership. Anything else
+        // in the set now (a reservation left by a request that failed partway, say) goes first.
+        let wanted = Set(order.compactMap { $0 })
+        if !client.dryRun {
+            for shot in try await client.getAll("/v1/appScreenshotSets/\(setID)/appScreenshots") {
+                guard let id = shot["id"].string, !wanted.contains(id) else { continue }
+                console.debug("\(label): removing \(shot["attributes"]["fileName"].string ?? id), which isn't one of the local files")
+                try await client.delete("/v1/appScreenshots/\(id)")
+            }
+        }
         try await client.patch("/v1/appScreenshotSets/\(setID)/relationships/appScreenshots", [
             "data": .array(order.compactMap { $0 }.map { ["type": "appScreenshots", "id": .string($0)] }),
         ])
